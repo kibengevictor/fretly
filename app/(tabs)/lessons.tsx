@@ -1,17 +1,28 @@
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import LessonList from '../../src/components/LessonList';
+import { useProgress } from '../../src/contexts/ProgressContext';
+import { lessons } from '../../src/data/lessons';
 
 export default function LessonsScreen() {
+  const { progress } = useProgress();
+  const done = progress.completedLessons.length;
+  const total = lessons.length;
+
   return (
     <SafeAreaView style={styles.container}>
-      <View style={styles.content}>
-        <Text style={styles.eyebrow}>START WITH THE BASICS</Text>
-        <Text style={styles.title}>Chord lessons</Text>
-        <Text style={styles.subtitle}>Short, guided lessons to help you make clean chord shapes and change between them.</Text>
-        <LessonList />
+      <View style={styles.header}>
+        <View>
+          <Text style={styles.title}>Lessons</Text>
+          <Text style={styles.subtitle}>Step by step chord training</Text>
+        </View>
+        <View style={styles.progress}>
+          <Text style={styles.progressNum}>{done}</Text>
+          <Text style={styles.progressDenom}>/{total}</Text>
+        </View>
       </View>
+      <LessonList />
       <StatusBar style="light" />
     </SafeAreaView>
   );
@@ -20,29 +31,38 @@ export default function LessonsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0e151d',
+    backgroundColor: '#111',
   },
-  content: {
-    flex: 1,
-    padding: 22,
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    paddingBottom: 16,
   },
   title: {
-    fontSize: 30,
-    fontWeight: '900',
+    fontSize: 28,
+    fontWeight: '700',
     color: '#fff',
-    marginTop: 6,
-  },
-  eyebrow: {
-    color: '#31c778',
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 1.5,
+    letterSpacing: -0.5,
   },
   subtitle: {
-    color: '#9eafbf',
     fontSize: 15,
-    lineHeight: 22,
-    marginTop: 8,
-    marginBottom: 22,
+    color: '#666',
+    marginTop: 4,
+  },
+  progress: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+  },
+  progressNum: {
+    fontSize: 28,
+    fontWeight: '700',
+    color: '#4ade80',
+  },
+  progressDenom: {
+    fontSize: 16,
+    color: '#555',
   },
 });

@@ -1,108 +1,197 @@
 import { StatusBar } from 'expo-status-bar';
-import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../src/contexts/AuthContext';
 import { useProgress } from '../../src/contexts/ProgressContext';
+import { useSettings } from '../../src/contexts/SettingsContext';
 
 export default function AccountScreen() {
-  const { user, loading, signIn, signUp, signOut } = useAuth();
+  const { user, isGuest, signOut } = useAuth();
   const { progress } = useProgress();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-
-  const submit = async () => {
-    setError('');
-    if (!email.trim() || password.length < 8) {
-      setError('Enter an email and a password of at least 8 characters.');
-      return;
-    }
-    try {
-      if (mode === 'login') await signIn(email, password);
-      else await signUp(email, password);
-      setPassword('');
-    } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : 'Unable to connect to the account service.');
-    }
-  };
+  const { settings, updateSettings } = useSettings();
 
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.eyebrow}>YOUR PROGRESS</Text>
-        <Text style={styles.title}>Account</Text>
-        {user ? (
-          <>
-            <View style={styles.card}>
-              <Text style={styles.cardLabel}>SIGNED IN AS</Text>
-              <Text style={styles.email}>{user.email}</Text>
-              <Text style={styles.role}>{user.role === 'admin' ? 'Administrator' : 'Guitar learner'}</Text>
-            </View>
-            <View style={styles.stats}>
-              <Stat label="Lessons" value={progress.completedLessons.length} />
-              <Stat label="Songs" value={progress.practicedSongs.length} />
-              <Stat label="Minutes" value={progress.practiceTimeMinutes} />
-            </View>
-            <Text style={styles.sync}>Your progress is synced to your account.</Text>
-            <Pressable style={styles.secondaryButton} onPress={signOut}>
-              <Text style={styles.secondaryText}>Sign out</Text>
-            </Pressable>
-          </>
-        ) : (
-          <View style={styles.card}>
-            <Text style={styles.subtitle}>Sign in to keep your lessons, songs, and practice history across devices.</Text>
-            <View style={styles.switcher}>
-              <Pressable style={[styles.switchButton, mode === 'login' && styles.activeSwitch]} onPress={() => { setMode('login'); setError(''); }}>
-                <Text style={[styles.switchText, mode === 'login' && styles.activeSwitchText]}>Sign in</Text>
-              </Pressable>
-              <Pressable style={[styles.switchButton, mode === 'register' && styles.activeSwitch]} onPress={() => { setMode('register'); setError(''); }}>
-                <Text style={[styles.switchText, mode === 'register' && styles.activeSwitchText]}>Create account</Text>
-              </Pressable>
-            </View>
-            <TextInput autoCapitalize="none" autoCorrect={false} keyboardType="email-address" placeholder="Email" placeholderTextColor="#758596" style={styles.input} value={email} onChangeText={setEmail} />
-            <TextInput autoCapitalize="none" secureTextEntry placeholder="Password" placeholderTextColor="#758596" style={styles.input} value={password} onChangeText={setPassword} />
-            {!!error && <Text style={styles.error}>{error}</Text>}
-            <Pressable style={styles.primaryButton} onPress={submit} disabled={loading}>
-              <Text style={styles.primaryText}>{loading ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'}</Text>
-            </Pressable>
+        <Text style={styles.title}>You</Text>
+
+        {/* User info */}
+        <View style={styles.card}>
+          <Text style={styles.email}>{isGuest ? 'Guest' : user?.email}</Text>
+          {isGuest && (
+            <Text style={styles.guestNote}>Progress saves locally only</Text>
+          )}
+        </View>
+
+        {/* Stats */}
+        <View style={styles.stats}>
+          <View style={styles.stat}>
+            <Text style={styles.statNum}>{progress.completedLessons.length}</Text>
+            <Text style={styles.statLabel}>lessons</Text>
           </View>
-        )}
+          <View style={styles.stat}>
+            <Text style={styles.statNum}>{progress.practicedSongs.length}</Text>
+            <Text style={styles.statLabel}>songs</Text>
+          </View>
+          <View style={styles.stat}>
+            <Text style={styles.statNum}>{progress.practiceTimeMinutes}</Text>
+            <Text style={styles.statLabel}>minutes</Text>
+          </View>
+        </View>
+
+        {/* Settings */}
+        <Text style={styles.section}>Settings</Text>
+
+        <View style={styles.settingRow}>
+          <Text style={styles.settingLabel}>Skill level</Text>
+          <View style={styles.settingOptions}>
+            {(['beginner', 'intermediate', 'advanced'] as const).map((lvl) => (
+              <Pressable
+                key={lvl}
+                style={[styles.option, settings.skillLevel === lvl && styles.optionActive]}
+                onPress={() => updateSettings({ skillLevel: lvl })}
+              >
+                <Text style={[styles.optionText, settings.skillLevel === lvl && styles.optionTextActive]}>
+                  {lvl}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+
+        <View style={styles.settingRow}>
+          <Text style={styles.settingLabel}>Handedness</Text>
+          <View style={styles.settingOptions}>
+            {(['right', 'left'] as const).map((h) => (
+              <Pressable
+                key={h}
+                style={[styles.option, settings.handedness === h && styles.optionActive]}
+                onPress={() => updateSettings({ handedness: h })}
+              >
+                <Text style={[styles.optionText, settings.handedness === h && styles.optionTextActive]}>
+                  {h}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+
+        <View style={styles.settingRow}>
+          <Text style={styles.settingLabel}>A4 reference</Text>
+          <View style={styles.settingOptions}>
+            {[440, 442, 444].map((hz) => (
+              <Pressable
+                key={hz}
+                style={[styles.option, settings.a4Frequency === hz && styles.optionActive]}
+                onPress={() => updateSettings({ a4Frequency: hz })}
+              >
+                <Text style={[styles.optionText, settings.a4Frequency === hz && styles.optionTextActive]}>
+                  {hz}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+
+        {/* Sign out */}
+        <Pressable style={styles.signOut} onPress={signOut}>
+          <Text style={styles.signOutText}>Sign out</Text>
+        </Pressable>
       </ScrollView>
       <StatusBar style="light" />
     </SafeAreaView>
   );
 }
 
-function Stat({ label, value }: { label: string; value: number }) {
-  return <View style={styles.stat}><Text style={styles.statValue}>{value}</Text><Text style={styles.statLabel}>{label}</Text></View>;
-}
-
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0e151d' },
-  content: { padding: 22, gap: 18 },
-  eyebrow: { color: '#31c778', fontSize: 12, fontWeight: '800', letterSpacing: 1.5 },
-  title: { color: '#fff', fontSize: 30, fontWeight: '900', marginTop: -10 },
-  card: { backgroundColor: '#171f29', borderColor: '#273442', borderRadius: 18, borderWidth: 1, padding: 20, gap: 14 },
-  cardLabel: { color: '#7f91a3', fontSize: 11, fontWeight: '800', letterSpacing: 1.3 },
-  email: { color: '#fff', fontSize: 20, fontWeight: '800' },
-  role: { color: '#9eafbf', fontSize: 14 },
-  subtitle: { color: '#9eafbf', fontSize: 15, lineHeight: 22 },
-  switcher: { flexDirection: 'row', backgroundColor: '#0e151d', borderRadius: 10, padding: 4 },
-  switchButton: { flex: 1, borderRadius: 8, padding: 11, alignItems: 'center' },
-  activeSwitch: { backgroundColor: '#31c778' },
-  switchText: { color: '#9eafbf', fontWeight: '700', fontSize: 13 },
-  activeSwitchText: { color: '#07120d' },
-  input: { backgroundColor: '#0e151d', borderColor: '#334353', borderRadius: 10, borderWidth: 1, color: '#fff', paddingHorizontal: 14, paddingVertical: 13 },
-  error: { color: '#ff8c8c', fontSize: 13 },
-  primaryButton: { alignItems: 'center', backgroundColor: '#31c778', borderRadius: 10, padding: 14 },
-  primaryText: { color: '#07120d', fontWeight: '900' },
-  secondaryButton: { alignItems: 'center', borderColor: '#405160', borderRadius: 10, borderWidth: 1, padding: 14 },
-  secondaryText: { color: '#fff', fontWeight: '800' },
-  stats: { flexDirection: 'row', gap: 10 },
-  stat: { backgroundColor: '#171f29', borderRadius: 14, flex: 1, padding: 14 },
-  statValue: { color: '#31c778', fontSize: 24, fontWeight: '900' },
-  statLabel: { color: '#9eafbf', fontSize: 12, marginTop: 3 },
-  sync: { color: '#8fa2b4', fontSize: 13, textAlign: 'center' },
+  container: { flex: 1, backgroundColor: '#111' },
+  content: { padding: 20, paddingBottom: 40 },
+  title: { fontSize: 28, fontWeight: '700', color: '#fff', letterSpacing: -0.5, marginBottom: 20 },
+  card: {
+    backgroundColor: '#1a1a1a',
+    borderRadius: 12,
+    padding: 20,
+    marginBottom: 20,
+  },
+  email: {
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: '500',
+  },
+  guestNote: {
+    color: '#666',
+    fontSize: 13,
+    marginTop: 4,
+  },
+  stats: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 32,
+  },
+  stat: {
+    flex: 1,
+    backgroundColor: '#1a1a1a',
+    borderRadius: 12,
+    padding: 16,
+    alignItems: 'center',
+  },
+  statNum: {
+    color: '#4ade80',
+    fontSize: 24,
+    fontWeight: '700',
+  },
+  statLabel: {
+    color: '#666',
+    fontSize: 12,
+    marginTop: 4,
+  },
+  section: {
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: '600',
+    marginBottom: 16,
+  },
+  settingRow: {
+    marginBottom: 20,
+  },
+  settingLabel: {
+    color: '#888',
+    fontSize: 13,
+    marginBottom: 10,
+  },
+  settingOptions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  option: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 8,
+    backgroundColor: '#1a1a1a',
+  },
+  optionActive: {
+    backgroundColor: '#4ade80',
+  },
+  optionText: {
+    color: '#888',
+    fontSize: 14,
+    fontWeight: '500',
+    textTransform: 'capitalize',
+  },
+  optionTextActive: {
+    color: '#000',
+  },
+  signOut: {
+    marginTop: 20,
+    padding: 16,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#333',
+    alignItems: 'center',
+  },
+  signOutText: {
+    color: '#888',
+    fontSize: 15,
+    fontWeight: '500',
+  },
 });

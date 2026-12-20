@@ -1,97 +1,122 @@
 import React, { useMemo, useState } from 'react';
 import { FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { lessons } from '../data/lessons';
-import { commonChords } from '../data/chords';
+import { getChordById } from '../data/chords';
 import { useProgress } from '../contexts/ProgressContext';
 import { Lesson } from '../types';
 import ChordDiagram from './ChordDiagram';
 
 export default function LessonList() {
   const { progress, markLessonComplete, markChordLearned } = useProgress();
-  const [selectedLesson, setSelectedLesson] = useState<Lesson | null>(null);
-  const orderedLessons = useMemo(() => [...lessons].sort((a, b) => a.order - b.order), []);
-  const getChord = (id: string) => commonChords.find((chord) => chord.id === id);
-  const completeLesson = (lesson: Lesson) => {
+  const [selected, setSelected] = useState<Lesson | null>(null);
+  const sorted = useMemo(() => [...lessons].sort((a, b) => a.order - b.order), []);
+
+  const complete = (lesson: Lesson) => {
     markLessonComplete(lesson.id);
     lesson.chordIds.forEach(markChordLearned);
-    setSelectedLesson(null);
+    setSelected(null);
   };
 
   return (
     <View style={styles.container}>
       <FlatList
-        data={orderedLessons}
-        contentContainerStyle={styles.listContent}
+        data={sorted}
+        contentContainerStyle={styles.list}
+        showsVerticalScrollIndicator={false}
+        keyExtractor={(item) => item.id}
         renderItem={({ item }) => {
-          const isCompleted = progress.completedLessons.includes(item.id);
-          const isUnlocked = item.prerequisites?.every((p) => progress.completedLessons.includes(p)) ?? true;
+          const done = progress.completedLessons.includes(item.id);
+          const unlocked = !item.prerequisites?.length ||
+            item.prerequisites.every((p) => progress.completedLessons.includes(p));
+
           return (
             <Pressable
-              style={[styles.lessonItem, isCompleted && styles.lessonItemCompleted, !isUnlocked && styles.lessonItemLocked]}
-              onPress={() => isUnlocked && setSelectedLesson(item)}
-              disabled={!isUnlocked}
+              style={[styles.card, done && styles.cardDone, !unlocked && styles.cardLocked]}
+              onPress={() => unlocked && setSelected(item)}
+              disabled={!unlocked}
             >
-              <View style={styles.lessonHeader}>
-                <View style={styles.number}><Text style={styles.numberText}>{item.order}</Text></View>
-                <View style={styles.lessonHeading}>
-                  <Text style={styles.lessonTitle}>{item.title}</Text>
-                  <Text style={styles.lessonContent}>{item.content}</Text>
+              <View style={styles.cardHeader}>
+                <View style={[styles.num, done && styles.numDone]}>
+                  <Text style={[styles.numText, done && styles.numTextDone]}>
+                    {done ? '✓' : item.order}
+                  </Text>
                 </View>
-                <Text style={styles.lessonStatus}>{isCompleted ? '✓' : isUnlocked ? '›' : '🔒'}</Text>
+                <View style={styles.cardInfo}>
+                  <Text style={styles.cardTitle}>{item.title}</Text>
+                  <Text style={styles.cardDesc} numberOfLines={2}>{item.content}</Text>
+                </View>
               </View>
-              <Text style={styles.lessonMeta}>{item.chordIds.map((id) => getChord(id)?.name ?? id).join('  ·  ')}</Text>
-              <Text style={styles.actionText}>{isCompleted ? 'Completed' : isUnlocked ? 'Open lesson' : 'Complete the previous lesson first'}</Text>
+              <View style={styles.chords}>
+                {item.chordIds.slice(0, 4).map((id) => (
+                  <Text key={id} style={styles.chord}>{getChordById(id)?.name || id}</Text>
+                ))}
+              </View>
             </Pressable>
           );
         }}
-        keyExtractor={(item) => item.id}
       />
 
-      <Modal visible={selectedLesson !== null} animationType="slide" onRequestClose={() => setSelectedLesson(null)}>
-        {selectedLesson && (
+      <Modal visible={!!selected} animationType="slide" onRequestClose={() => setSelected(null)}>
+        {selected && (
           <View style={styles.modal}>
-            <ScrollView contentContainerStyle={styles.detailContent}>
-              <Pressable onPress={() => setSelectedLesson(null)} style={styles.closeButton}><Text style={styles.closeText}>‹  All lessons</Text></Pressable>
-              <Text style={styles.detailKicker}>LESSON {selectedLesson.order}</Text>
-              <Text style={styles.detailTitle}>{selectedLesson.title}</Text>
-              <Text style={styles.summary}>{selectedLesson.summary}</Text>
-              <Text style={styles.sectionTitle}>Chord shapes</Text>
-              {selectedLesson.chordIds.map((id) => {
-                const chord = getChord(id);
-                return chord ? <ChordDiagram key={id} chord={chord} /> : null;
-              })}
-              <Text style={styles.sectionTitle}>Build the shape</Text>
-              <View style={styles.stepsCard}>
-                {selectedLesson.steps.map((step, index) => (
-                  <View key={step} style={styles.stepRow}>
-                    <View style={styles.stepNumber}><Text style={styles.stepNumberText}>{index + 1}</Text></View>
+            <ScrollView contentContainerStyle={styles.modalContent}>
+              <Pressable onPress={() => setSelected(null)} style={styles.back}>
+                <Text style={styles.backText}>← Back</Text>
+              </Pressable>
+
+              <Text style={styles.modalNum}>Lesson {selected.order}</Text>
+              <Text style={styles.modalTitle}>{selected.title}</Text>
+              <Text style={styles.modalSummary}>{selected.summary}</Text>
+
+              {/* Chords */}
+              <Text style={styles.section}>Chords</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chordScroll}>
+                {selected.chordIds.map((id) => {
+                  const chord = getChordById(id);
+                  return chord ? (
+                    <View key={id} style={styles.chordCard}>
+                      <ChordDiagram chord={chord} size="small" showTitle={false} />
+                      <Text style={styles.chordName}>{chord.name}</Text>
+                    </View>
+                  ) : null;
+                })}
+              </ScrollView>
+
+              {/* Steps */}
+              <Text style={styles.section}>How to play</Text>
+              <View style={styles.steps}>
+                {selected.steps.map((step, i) => (
+                  <View key={i} style={styles.step}>
+                    <Text style={styles.stepNum}>{i + 1}</Text>
                     <Text style={styles.stepText}>{step}</Text>
                   </View>
                 ))}
               </View>
-              <View style={styles.tipCard}>
-                <Text style={styles.tipLabel}>Helpful tip</Text>
-                <Text style={styles.tipText}>{selectedLesson.practiceTip}</Text>
+
+              {/* Tip */}
+              <View style={styles.tip}>
+                <Text style={styles.tipLabel}>Tip</Text>
+                <Text style={styles.tipText}>{selected.practiceTip}</Text>
               </View>
-              <View style={styles.audioCard}>
-                <Text style={styles.audioIcon}>♪</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.audioTitle}>Listen to the example</Text>
-                  <Text style={styles.audioText}>Audio examples will be available with the lesson sound pack.</Text>
-                </View>
-              </View>
-              {selectedLesson.drill && (
-                <View style={styles.drillCard}>
+
+              {/* Drill */}
+              {selected.drill && (
+                <View style={styles.drill}>
                   <View style={styles.drillHeader}>
-                    <Text style={styles.sectionTitle}>{selectedLesson.drill.title}</Text>
-                    <Text style={styles.tempo}>{selectedLesson.drill.tempo} BPM</Text>
+                    <Text style={styles.drillTitle}>{selected.drill.title}</Text>
+                    <Text style={styles.drillTempo}>{selected.drill.tempo} bpm</Text>
                   </View>
-                  <Text style={styles.drillText}>{selectedLesson.drill.description}</Text>
-                  <Text style={styles.drillChords}>{selectedLesson.drill.chordIds.map((id) => getChord(id)?.name ?? id).join('  →  ')}</Text>
+                  <Text style={styles.drillDesc}>{selected.drill.description}</Text>
                 </View>
               )}
-              <Pressable style={styles.completeButton} onPress={() => completeLesson(selectedLesson)}>
-                <Text style={styles.completeButtonText}>{progress.completedLessons.includes(selectedLesson.id) ? 'Done — close lesson' : 'Mark lesson complete'}</Text>
+
+              <Pressable
+                style={[styles.doneBtn, progress.completedLessons.includes(selected.id) && styles.doneBtnDone]}
+                onPress={() => complete(selected)}
+              >
+                <Text style={styles.doneBtnText}>
+                  {progress.completedLessons.includes(selected.id) ? 'Completed ✓' : 'Mark complete'}
+                </Text>
               </Pressable>
             </ScrollView>
           </View>
@@ -103,44 +128,200 @@ export default function LessonList() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  listContent: { paddingBottom: 24 },
-  lessonItem: { backgroundColor: '#17202b', borderRadius: 16, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: '#263544' },
-  lessonItemCompleted: { borderColor: '#31c778' },
-  lessonItemLocked: { opacity: 0.55 },
-  lessonHeader: { flexDirection: 'row', alignItems: 'center' },
-  number: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#273746', alignItems: 'center', justifyContent: 'center', marginRight: 12 },
-  numberText: { color: '#9eafbf', fontWeight: '800' },
-  lessonHeading: { flex: 1 },
-  lessonTitle: { color: '#f7fafc', fontSize: 17, fontWeight: '800' },
-  lessonContent: { color: '#9eafbf', fontSize: 13, lineHeight: 19, marginTop: 3 },
-  lessonStatus: { color: '#31c778', fontSize: 26, marginLeft: 8 },
-  lessonMeta: { color: '#d6e1ea', fontSize: 12, fontWeight: '700', marginTop: 14, marginLeft: 46 },
-  actionText: { color: '#6f8293', fontSize: 11, marginTop: 10, marginLeft: 46 },
-  modal: { flex: 1, backgroundColor: '#0e151d' },
-  detailContent: { padding: 22, paddingBottom: 42 },
-  closeButton: { marginBottom: 28 },
-  closeText: { color: '#31c778', fontSize: 15, fontWeight: '700' },
-  detailKicker: { color: '#31c778', fontSize: 12, letterSpacing: 1.5, fontWeight: '800' },
-  detailTitle: { color: '#fff', fontSize: 30, fontWeight: '900', marginTop: 8 },
-  summary: { color: '#b8c5d2', fontSize: 16, lineHeight: 24, marginTop: 10, marginBottom: 26 },
-  sectionTitle: { color: '#fff', fontSize: 18, fontWeight: '800', marginBottom: 12 },
-  stepsCard: { backgroundColor: '#17202b', borderRadius: 16, padding: 16, marginBottom: 14 },
-  stepRow: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: 14 },
-  stepNumber: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#31c778', alignItems: 'center', justifyContent: 'center', marginRight: 10 },
-  stepNumberText: { color: '#07130d', fontWeight: '800', fontSize: 12 },
-  stepText: { color: '#d4dee7', flex: 1, fontSize: 14, lineHeight: 21 },
-  tipCard: { backgroundColor: '#1e2d25', borderRadius: 14, padding: 15, marginBottom: 14 },
-  tipLabel: { color: '#31c778', fontWeight: '800', marginBottom: 5 },
-  tipText: { color: '#c5d9ce', lineHeight: 20 },
-  audioCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#17202b', borderRadius: 14, padding: 15, marginBottom: 14, opacity: 0.8 },
-  audioIcon: { color: '#31c778', fontSize: 26, marginRight: 13 },
-  audioTitle: { color: '#fff', fontWeight: '800', marginBottom: 3 },
-  audioText: { color: '#8999a9', fontSize: 12, lineHeight: 17 },
-  drillCard: { backgroundColor: '#17202b', borderRadius: 14, padding: 15, marginBottom: 20 },
-  drillHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  tempo: { color: '#31c778', fontWeight: '800', fontSize: 12 },
-  drillText: { color: '#b8c5d2', lineHeight: 20, marginBottom: 12 },
-  drillChords: { color: '#fff', fontWeight: '800' },
-  completeButton: { backgroundColor: '#31c778', borderRadius: 14, padding: 17, alignItems: 'center', marginTop: 4 },
-  completeButtonText: { color: '#07130d', fontSize: 16, fontWeight: '900' },
+  list: { padding: 20, paddingTop: 0, gap: 12 },
+  card: {
+    backgroundColor: '#1a1a1a',
+    borderRadius: 12,
+    padding: 16,
+  },
+  cardDone: {
+    backgroundColor: '#1a2a1a',
+  },
+  cardLocked: {
+    opacity: 0.4,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    gap: 14,
+  },
+  num: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    backgroundColor: '#2a2a2a',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  numDone: {
+    backgroundColor: '#4ade80',
+  },
+  numText: {
+    color: '#888',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  numTextDone: {
+    color: '#000',
+  },
+  cardInfo: {
+    flex: 1,
+  },
+  cardTitle: {
+    color: '#fff',
+    fontSize: 17,
+    fontWeight: '600',
+    marginBottom: 4,
+  },
+  cardDesc: {
+    color: '#777',
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  chords: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 14,
+    paddingLeft: 50,
+  },
+  chord: {
+    color: '#4ade80',
+    fontSize: 13,
+    fontWeight: '600',
+    backgroundColor: '#1a2a1a',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 4,
+  },
+  modal: {
+    flex: 1,
+    backgroundColor: '#111',
+  },
+  modalContent: {
+    padding: 24,
+    paddingBottom: 60,
+  },
+  back: {
+    marginBottom: 24,
+  },
+  backText: {
+    color: '#4ade80',
+    fontSize: 16,
+  },
+  modalNum: {
+    color: '#666',
+    fontSize: 13,
+    fontWeight: '500',
+    marginBottom: 4,
+  },
+  modalTitle: {
+    color: '#fff',
+    fontSize: 28,
+    fontWeight: '700',
+    letterSpacing: -0.5,
+    marginBottom: 12,
+  },
+  modalSummary: {
+    color: '#999',
+    fontSize: 16,
+    lineHeight: 24,
+    marginBottom: 32,
+  },
+  section: {
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: '600',
+    marginBottom: 16,
+  },
+  chordScroll: {
+    marginBottom: 32,
+    marginHorizontal: -24,
+    paddingHorizontal: 24,
+  },
+  chordCard: {
+    alignItems: 'center',
+    marginRight: 16,
+  },
+  chordName: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
+    marginTop: 8,
+  },
+  steps: {
+    gap: 16,
+    marginBottom: 24,
+  },
+  step: {
+    flexDirection: 'row',
+    gap: 14,
+  },
+  stepNum: {
+    color: '#4ade80',
+    fontSize: 15,
+    fontWeight: '700',
+    width: 20,
+  },
+  stepText: {
+    color: '#ccc',
+    fontSize: 15,
+    lineHeight: 22,
+    flex: 1,
+  },
+  tip: {
+    backgroundColor: '#2a2a1a',
+    borderRadius: 10,
+    padding: 16,
+    marginBottom: 20,
+  },
+  tipLabel: {
+    color: '#fbbf24',
+    fontSize: 13,
+    fontWeight: '600',
+    marginBottom: 6,
+  },
+  tipText: {
+    color: '#ccc',
+    fontSize: 15,
+    lineHeight: 22,
+  },
+  drill: {
+    backgroundColor: '#1a1a1a',
+    borderRadius: 10,
+    padding: 16,
+    marginBottom: 32,
+  },
+  drillHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  drillTitle: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  drillTempo: {
+    color: '#4ade80',
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  drillDesc: {
+    color: '#888',
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  doneBtn: {
+    backgroundColor: '#4ade80',
+    borderRadius: 10,
+    padding: 18,
+    alignItems: 'center',
+  },
+  doneBtnDone: {
+    backgroundColor: '#2a2a2a',
+  },
+  doneBtnText: {
+    color: '#000',
+    fontSize: 16,
+    fontWeight: '600',
+  },
 });

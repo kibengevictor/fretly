@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import { View, Text, StyleSheet, Pressable, ScrollView } from 'react-native';
 import { builtInTunings } from '../data/tunings';
 import { useSettings } from '../contexts/SettingsContext';
 import usePitchDetection from '../hooks/usePitchDetection';
@@ -10,21 +10,16 @@ import {
   frequencyToNote,
   getTuningTargets,
 } from '../utils/music';
+import { playReferenceTone, stopReferenceTone } from '../utils/audio';
 
-const IN_TUNE_CENTS = 3;
-
-const COLORS = {
-  inTune: '#22C55E',
-  outOfTune: '#EF4444',
-  neutral: '#6B7280',
-  muted: '#9CA3AF',
-};
+const IN_TUNE_THRESHOLD = 3;
 
 export default function Tuner() {
   const { settings } = useSettings();
-  const [selectedTuning, setSelectedTuning] = useState(builtInTunings[0]);
+  const [tuning, setTuning] = useState(builtInTunings[0]);
   const [manualString, setManualString] = useState<number | null>(null);
-  const [stringStatus, setStringStatus] = useState<Record<number, StringStatus>>({});
+  const [tuned, setTuned] = useState<Record<number, boolean>>({});
+  const [playing, setPlaying] = useState<number | null>(null);
   const { frequency, listening, error, start, stop } = usePitchDetection();
 
   useEffect(() => {
@@ -34,455 +29,333 @@ export default function Tuner() {
 
   useEffect(() => {
     setManualString(null);
-    setStringStatus({});
-  }, [selectedTuning]);
+    setTuned({});
+  }, [tuning]);
 
   const targets = useMemo(
-    () => getTuningTargets(selectedTuning, settings.a4Frequency),
-    [selectedTuning, settings.a4Frequency],
+    () => getTuningTargets(tuning, settings.a4Frequency),
+    [tuning, settings.a4Frequency]
   );
 
-  const detected = frequency !== null ? frequencyToNote(frequency, settings.a4Frequency) : null;
+  const detected = frequency ? frequencyToNote(frequency, settings.a4Frequency) : null;
 
-  const activeTarget = useMemo(() => {
+  const target = useMemo(() => {
     if (manualString !== null) {
-      return targets.find((target) => target.stringNumber === manualString) ?? null;
+      return targets.find((t) => t.stringNumber === manualString) ?? null;
     }
-    if (frequency === null) return null;
-    return findNearestTarget(frequency, targets);
+    return frequency ? findNearestTarget(frequency, targets) : null;
   }, [manualString, frequency, targets]);
 
-  const cents = frequency !== null && activeTarget ? centsBetween(frequency, activeTarget.frequency) : null;
-  const inTune = cents !== null && Math.abs(cents) <= IN_TUNE_CENTS;
+  const cents = frequency && target ? centsBetween(frequency, target.frequency) : null;
+  const inTune = cents !== null && Math.abs(cents) <= IN_TUNE_THRESHOLD;
 
   useEffect(() => {
-    if (activeTarget === null || cents === null) return;
-    const next: StringStatus = inTune ? 'in-tune' : 'out';
-    setStringStatus((prev) =>
-      prev[activeTarget.stringNumber] === next
-        ? prev
-        : { ...prev, [activeTarget.stringNumber]: next },
-    );
-  }, [activeTarget, cents, inTune]);
+    if (target && cents !== null) {
+      setTuned((prev) => ({ ...prev, [target.stringNumber]: inTune }));
+    }
+  }, [target, cents, inTune]);
 
-  const tunedCount = targets.filter(
-    (target) =>
-      target.stringNumber === activeTarget?.stringNumber
-        ? inTune
-        : stringStatus[target.stringNumber] === 'in-tune',
-  ).length;
+  const playTone = useCallback(async (stringNum: number, freq: number) => {
+    if (playing === stringNum) {
+      await stopReferenceTone();
+      setPlaying(null);
+    } else {
+      setPlaying(stringNum);
+      await playReferenceTone(freq, 2000);
+      setPlaying(null);
+    }
+  }, [playing]);
 
-  let instruction = 'Pluck a string';
-  let instructionColor = COLORS.neutral;
-  let direction: 'up' | 'down' | null = null;
-
-  if (error) {
-    instruction = 'Microphone unavailable';
-    instructionColor = COLORS.outOfTune;
-  } else if (!listening) {
-    instruction = 'Tap Start listening';
-  } else if (frequency === null) {
-    instruction = 'Pluck a string';
-  } else if (activeTarget === null) {
-    instruction = 'Listening…';
-  } else if (inTune) {
-    instruction = `${activeTarget.note}${activeTarget.octave} is in tune`;
-    instructionColor = COLORS.inTune;
-  } else if (cents !== null && cents > 0) {
-    instruction = 'Tune down';
-    instructionColor = COLORS.outOfTune;
-    direction = 'down';
-  } else {
-    instruction = 'Tune up';
-    instructionColor = COLORS.outOfTune;
-    direction = 'up';
-  }
-
-  const noteColor = inTune ? COLORS.inTune : frequency === null ? COLORS.neutral : COLORS.outOfTune;
-  const markerPercent = cents === null ? 50 : 50 + Math.max(-50, Math.min(50, cents));
-  const markerLeft: `${number}%` = `${markerPercent}%`;
-
-  const displayNote = activeTarget
-    ? `${activeTarget.note}${activeTarget.octave}`
-    : detected
-      ? `${detected.note}${detected.octave}`
-      : '—';
-
-  const glyphStrings = targets.map((target) => {
-    const isActive = target.stringNumber === activeTarget?.stringNumber;
+  // Build string status for guitar glyph
+  const glyphStrings = targets.map((t) => {
+    const isActive = target?.stringNumber === t.stringNumber;
+    const isTuned = isActive ? inTune : tuned[t.stringNumber];
     return {
-      stringNumber: target.stringNumber,
-      status: (isActive ? (inTune ? 'in-tune' : 'out') : stringStatus[target.stringNumber] ?? 'unknown') as StringStatus,
+      stringNumber: t.stringNumber,
+      status: (isTuned ? 'in-tune' : isActive ? 'out' : 'unknown') as StringStatus,
     };
   });
 
-  const statusColor = (status: StringStatus) =>
-    status === 'in-tune' ? COLORS.inTune : status === 'out' ? COLORS.outOfTune : COLORS.muted;
+  // Status
+  let status = 'Pluck a string';
+  let statusColor = '#666';
 
-  function renderStringChip(target: (typeof targets)[number], status: StringStatus) {
-    const isActive = target.stringNumber === activeTarget?.stringNumber;
-    const color = statusColor(status);
-    return (
-      <TouchableOpacity
-        key={target.stringNumber}
-        style={[styles.stringChip, { borderColor: color }, isActive && styles.stringChipActive]}
-        onPress={() =>
-          setManualString(manualString === target.stringNumber ? null : target.stringNumber)
-        }
-      >
-        <Text style={[styles.stringChipNumber, { color }]}>{target.stringNumber}</Text>
-        <Text style={[styles.stringChipNote, { color }]}>
-          {target.note}
-          {target.octave}
-        </Text>
-      </TouchableOpacity>
-    );
+  if (error) {
+    status = 'No mic access';
+    statusColor = '#f87171';
+  } else if (!listening) {
+    status = 'Tap to start';
+  } else if (inTune) {
+    status = 'In tune';
+    statusColor = '#4ade80';
+  } else if (cents !== null) {
+    status = cents > 0 ? 'Too sharp ↓' : 'Too flat ↑';
+    statusColor = '#fbbf24';
   }
 
+  const displayNote = target?.note ?? detected?.note ?? '—';
+  const displayOctave = target?.octave ?? detected?.octave ?? '';
+
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.container}>
-      <View style={styles.tuningSelector}>
-        {builtInTunings.map((tuning) => (
-          <TouchableOpacity
-            key={tuning.id}
-            style={[
-              styles.tuningButton,
-              selectedTuning.id === tuning.id && styles.tuningButtonActive,
-            ]}
-            onPress={() => setSelectedTuning(tuning)}
+    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      {/* Tuning selector */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tunings}>
+        {builtInTunings.map((t) => (
+          <Pressable
+            key={t.id}
+            style={[styles.tuningBtn, tuning.id === t.id && styles.tuningBtnActive]}
+            onPress={() => setTuning(t)}
           >
-            <Text
-              style={[
-                styles.tuningButtonText,
-                selectedTuning.id === tuning.id && styles.tuningButtonTextActive,
-              ]}
-            >
-              {tuning.name}
+            <Text style={[styles.tuningText, tuning.id === t.id && styles.tuningTextActive]}>
+              {t.name}
             </Text>
-          </TouchableOpacity>
+          </Pressable>
         ))}
-      </View>
+      </ScrollView>
 
-      <View style={styles.guitarStage}>
-        <View style={styles.sideStrings}>
-          <View style={styles.sideColumn}>
-            {targets.filter((target) => target.stringNumber >= 4).reverse().map((target) => {
-              const status = target.stringNumber === activeTarget?.stringNumber
-                ? (inTune ? 'in-tune' : 'out')
-                : stringStatus[target.stringNumber] ?? 'unknown';
-              return renderStringChip(target, status as StringStatus);
-            })}
-          </View>
-          <View style={styles.guitarArea}>
-            <GuitarGlyph strings={glyphStrings} />
-          </View>
-          <View style={styles.sideColumn}>
-            {targets.filter((target) => target.stringNumber <= 3).map((target) => {
-              const status = target.stringNumber === activeTarget?.stringNumber
-                ? (inTune ? 'in-tune' : 'out')
-                : stringStatus[target.stringNumber] ?? 'unknown';
-              return renderStringChip(target, status as StringStatus);
-            })}
-          </View>
-        </View>
-      </View>
-
-      <View style={styles.readout}>
-        <View style={[styles.centsBubble, { borderColor: noteColor }]}>
-          <Text style={[styles.centsText, { color: noteColor }]}>
-            {cents === null ? '—' : `${cents > 0 ? '+' : ''}${Math.round(cents)}`}
-          </Text>
-        </View>
-        <Text style={styles.noteText}>{displayNote}</Text>
-        <View style={styles.instructionRow}>
-          <Text style={[styles.arrow, { color: instructionColor, opacity: direction ? 1 : 0 }]}>
-            {direction === 'down' ? '↓' : '↑'}
-          </Text>
-          <Text style={[styles.instruction, { color: instructionColor }]}>{instruction}</Text>
-        </View>
-
-        <Text style={styles.deviationText}>
-          {cents === null
-            ? ' '
-            : inTune
-              ? 'within 3¢'
-              : `${Math.abs(Math.round(cents))}¢ ${cents > 0 ? 'sharp' : 'flat'}`}
-        </Text>
-        <Text style={styles.detectedText}>
-          {frequency !== null ? `${frequency.toFixed(1)} Hz` : ' '}
-          {detected && activeTarget && detected.note !== activeTarget.note
-            ? ` · heard ${detected.note}${detected.octave}`
-            : ''}
+      {/* Main display */}
+      <View style={styles.display}>
+        <Text style={[styles.note, { color: inTune ? '#4ade80' : '#fff' }]}>
+          {displayNote}
+          <Text style={styles.octave}>{displayOctave}</Text>
         </Text>
 
-        <View style={styles.barContainer}>
-          <View style={styles.barTrack} />
-          <View style={styles.barTargetZone} />
-          <View style={styles.barCenter} />
-          {cents !== null && (
-            <View style={[styles.barMarker, { left: markerLeft, backgroundColor: noteColor }]} />
-          )}
+        <Text style={[styles.cents, { color: statusColor }]}>
+          {cents !== null ? `${cents > 0 ? '+' : ''}${Math.round(cents)}¢` : '—'}
+        </Text>
+
+        {/* Meter */}
+        <View style={styles.meter}>
+          <View style={styles.meterTrack}>
+            <View style={styles.meterCenter} />
+            {cents !== null && (
+              <View
+                style={[
+                  styles.meterNeedle,
+                  {
+                    left: `${50 + Math.max(-50, Math.min(50, cents))}%`,
+                    backgroundColor: inTune ? '#4ade80' : '#fbbf24',
+                  },
+                ]}
+              />
+            )}
+          </View>
         </View>
+
+        <Text style={[styles.status, { color: statusColor }]}>{status}</Text>
+
+        {frequency && (
+          <Text style={styles.hz}>{frequency.toFixed(1)} Hz</Text>
+        )}
       </View>
 
-      <Text style={styles.progressText}>
-        {tunedCount}/{targets.length} strings in tune
-        {manualString === null ? ' · auto' : ` · manual (string ${manualString})`}
+      {/* Guitar */}
+      <View style={styles.guitar}>
+        <GuitarGlyph strings={glyphStrings} />
+      </View>
+
+      {/* Strings */}
+      <View style={styles.strings}>
+        {targets.map((t) => {
+          const isActive = target?.stringNumber === t.stringNumber;
+          const isTuned = isActive ? inTune : tuned[t.stringNumber];
+          const isPlaying = playing === t.stringNumber;
+
+          return (
+            <Pressable
+              key={t.stringNumber}
+              style={[
+                styles.string,
+                isActive && styles.stringActive,
+                isTuned && styles.stringTuned,
+              ]}
+              onPress={() => setManualString(manualString === t.stringNumber ? null : t.stringNumber)}
+              onLongPress={() => playTone(t.stringNumber, t.frequency)}
+            >
+              <Text style={styles.stringNum}>{t.stringNumber}</Text>
+              <Text style={[
+                styles.stringNote,
+                isTuned && styles.stringNoteTuned,
+                isPlaying && styles.stringNotePlaying,
+              ]}>
+                {t.note}{t.octave}
+              </Text>
+              {isPlaying && <Text style={styles.playing}>♪</Text>}
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <Text style={styles.hint}>
+        Tap a string to focus. Long press to hear it.
       </Text>
-      <TouchableOpacity
-        style={[styles.autoButton, manualString === null && styles.autoButtonActive]}
-        onPress={() => setManualString(null)}
-      >
-        <Text style={[styles.autoButtonText, manualString === null && styles.autoButtonTextActive]}>
-          Auto tune
-        </Text>
-      </TouchableOpacity>
 
+      {/* Controls */}
       <View style={styles.controls}>
-        <View style={styles.a4Container}>
-          <Text style={styles.a4Label}>A4 {settings.a4Frequency} Hz</Text>
-        </View>
-
-        <TouchableOpacity
-          style={[styles.micButton, listening && styles.micButtonListening]}
+        <Pressable
+          style={[styles.micBtn, listening && styles.micBtnActive]}
           onPress={() => (listening ? stop() : start())}
         >
-          <Text style={styles.micButtonText}>{listening ? 'Stop' : 'Start listening'}</Text>
-        </TouchableOpacity>
+          <Text style={styles.micBtnText}>{listening ? 'Stop' : 'Start'}</Text>
+        </Pressable>
       </View>
-
-      {error !== null && <Text style={styles.errorText}>{error}</Text>}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: '#111418',
-  },
   container: {
-    flexGrow: 1,
-    padding: 12,
+    flex: 1,
+    backgroundColor: '#111',
+  },
+  content: {
+    padding: 20,
     alignItems: 'center',
   },
-  tuningSelector: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 8,
-    marginBottom: 8,
+  tunings: {
+    marginBottom: 32,
+    marginHorizontal: -20,
+    paddingHorizontal: 20,
   },
-  tuningButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+  tuningBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: 6,
-    backgroundColor: '#252a31',
+    marginRight: 8,
+    backgroundColor: '#1a1a1a',
   },
-  tuningButtonActive: {
-    backgroundColor: '#1ed19a',
+  tuningBtnActive: {
+    backgroundColor: '#4ade80',
   },
-  tuningButtonText: {
-    fontSize: 12,
-    color: '#b9c0c9',
+  tuningText: {
+    color: '#888',
+    fontSize: 13,
+    fontWeight: '500',
   },
-  tuningButtonTextActive: {
-    color: '#101418',
+  tuningTextActive: {
+    color: '#000',
   },
-  guitarStage: {
-    width: '100%',
+  display: {
     alignItems: 'center',
-    marginTop: 8,
-    marginBottom: 18,
+    marginBottom: 32,
   },
-  sideStrings: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
+  note: {
+    fontSize: 72,
+    fontWeight: '700',
+    letterSpacing: -2,
   },
-  sideColumn: {
-    width: 48,
-    justifyContent: 'space-around',
-    alignItems: 'center',
-    height: 214,
+  octave: {
+    fontSize: 32,
+    fontWeight: '400',
   },
-  guitarArea: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginVertical: 0,
-  },
-  readout: {
-    width: '100%',
-    alignItems: 'center',
-    marginBottom: 14,
-  },
-  centsBubble: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
-  },
-  centsText: {
+  cents: {
     fontSize: 20,
-    fontWeight: '700',
+    fontWeight: '500',
+    marginTop: 4,
   },
-  noteText: {
-    fontSize: 48,
-    fontWeight: 'bold',
-    marginBottom: 2,
+  meter: {
+    width: '100%',
+    maxWidth: 280,
+    marginVertical: 20,
   },
-  instructionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
+  meterTrack: {
+    height: 8,
+    backgroundColor: '#222',
+    borderRadius: 4,
+    position: 'relative',
   },
-  arrow: {
-    fontSize: 34,
-    fontWeight: 'bold',
-  },
-  instruction: {
-    fontSize: 24,
-    fontWeight: '700',
-  },
-  deviationText: {
-    fontSize: 15,
-    color: '#8e98a5',
-    marginTop: 2,
-    minHeight: 20,
-  },
-  detectedText: {
-    fontSize: 12,
-    color: '#77818d',
-    minHeight: 16,
-  },
-  barContainer: {
-    width: '86%',
-    height: 24,
-    justifyContent: 'center',
-    marginTop: 10,
-  },
-  barTrack: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#39414b',
-  },
-  barTargetZone: {
+  meterCenter: {
     position: 'absolute',
-    alignSelf: 'center',
-    width: '6%',
-    height: 12,
-    borderRadius: 3,
-    backgroundColor: 'rgba(30, 209, 154, 0.35)',
-  },
-  barCenter: {
-    position: 'absolute',
-    alignSelf: 'center',
+    left: '50%',
+    top: -4,
     width: 2,
-    height: 18,
-    backgroundColor: '#a9b1ba',
+    height: 16,
+    backgroundColor: '#444',
+    marginLeft: -1,
   },
-  barMarker: {
+  meterNeedle: {
     position: 'absolute',
+    top: -2,
     width: 6,
-    height: 18,
+    height: 12,
     borderRadius: 3,
     marginLeft: -3,
   },
-  stringsRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 6,
+  status: {
+    fontSize: 18,
+    fontWeight: '600',
+    marginBottom: 4,
   },
-  stringChip: {
+  hz: {
+    color: '#555',
+    fontSize: 13,
+  },
+  guitar: {
     alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 2,
-    backgroundColor: '#252a31',
-    minWidth: 48,
+    marginBottom: 24,
   },
-  stringChipActive: {
-    backgroundColor: '#35404a',
-    transform: [{ scale: 1.08 }],
+  strings: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 10,
+    marginBottom: 16,
   },
-  stringChipNumber: {
+  string: {
+    width: 56,
+    paddingVertical: 12,
+    borderRadius: 10,
+    backgroundColor: '#1a1a1a',
+    alignItems: 'center',
+  },
+  stringActive: {
+    backgroundColor: '#2a2a2a',
+  },
+  stringTuned: {
+    backgroundColor: '#1a2a1a',
+  },
+  stringNum: {
+    color: '#555',
     fontSize: 11,
+    marginBottom: 2,
+  },
+  stringNote: {
+    color: '#fff',
+    fontSize: 16,
     fontWeight: '600',
   },
-  stringChipNote: {
-    fontSize: 14,
-    fontWeight: '700',
+  stringNoteTuned: {
+    color: '#4ade80',
   },
-  progressText: {
-    fontSize: 12,
-    color: '#8e98a5',
-    marginTop: 10,
-    textAlign: 'center',
+  stringNotePlaying: {
+    color: '#fbbf24',
   },
-  autoButton: {
-    marginTop: 10,
-    paddingHorizontal: 18,
-    paddingVertical: 9,
-    borderRadius: 18,
-    backgroundColor: '#252a31',
-    borderWidth: 1,
-    borderColor: '#3b4650',
+  playing: {
+    color: '#fbbf24',
+    fontSize: 10,
+    marginTop: 2,
   },
-  autoButtonText: {
-    fontSize: 12,
-    color: '#b9c0c9',
-    fontWeight: '700',
-  },
-  autoButtonActive: {
-    backgroundColor: '#1ed19a',
-    borderColor: '#1ed19a',
-  },
-  autoButtonTextActive: {
-    color: '#101418',
+  hint: {
+    color: '#555',
+    fontSize: 13,
+    marginBottom: 24,
   },
   controls: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 16,
-    marginTop: 14,
+    gap: 12,
   },
-  a4Container: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  micBtn: {
+    backgroundColor: '#4ade80',
+    paddingHorizontal: 32,
+    paddingVertical: 14,
+    borderRadius: 10,
   },
-  a4Label: {
-    fontSize: 14,
-    color: '#c0c7d0',
-    minWidth: 78,
-    textAlign: 'center',
+  micBtnActive: {
+    backgroundColor: '#f87171',
   },
-  micButton: {
-    backgroundColor: '#1ed19a',
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 8,
-  },
-  micButtonListening: {
-    backgroundColor: '#EF4444',
-  },
-  micButtonText: {
-    color: '#fff',
+  micBtnText: {
+    color: '#000',
+    fontSize: 16,
     fontWeight: '600',
-  },
-  errorText: {
-    marginTop: 8,
-    fontSize: 12,
-    color: '#EF4444',
-    textAlign: 'center',
   },
 });
